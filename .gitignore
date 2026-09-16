@@ -1,0 +1,17 @@
+.env
+*.key
+*.pem
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+db/*.db
+logs/
+*.egg-info/
+
+# Session-continuity scratch file for this multi-session build — local
+# working notes across sessions (host-specific paths, in-progress
+# findings), not a project doc meant to ship. Same reasoning MIG's
+# HANDOFF.md was untracked for.
+HANDOFF.md
