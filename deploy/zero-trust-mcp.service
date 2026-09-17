@@ -1,0 +1,63 @@
+# zero-trust-mcp.service -- persistent, listening deny-by-default MCP
+# gateway. Modeled directly on /etc/systemd/system/okta-poller.service
+# (the portfolio's real precedent for an always-on Python daemon, not
+# MIG's oneshot+timer units, which are periodic jobs) -- Type=simple,
+# System-level (not user-level: matches the established precedent
+# rather than depending on `loginctl --user` linger as a safety net),
+# venv's absolute python3 invoked directly (systemd doesn't run
+# through a login shell, so venv activation scripts don't apply),
+# Restart=on-failure (not `always` -- a clean, deliberate exit should
+# stay stopped, only a real crash should come back automatically),
+# hardened from the start (NoNewPrivileges/ProtectSystem/
+# ReadWritePaths) rather than added after the fact.
+#
+# ReadWritePaths lists the two, and only two, paths this process
+# actually writes to (confirmed by grep across src/zero_trust_mcp for
+# every open(...,"w")/os.makedirs call before writing this file):
+# logs/audit.jsonl (audit.py) and secrets/drive_token_cache.json
+# (backends/drive.py, path taken from ZTMCP_DRIVE_TOKEN_CACHE_PATH in
+# .env). Everything else under ProtectSystem=strict is read-only to
+# this process, which is correct -- it has no other legitimate write
+# target.
+#
+# Install: sudo cp deploy/zero-trust-mcp.service /etc/systemd/system/
+#          sudo systemctl daemon-reload
+#
+# EnvironmentFile lives at /etc/zero-trust-mcp.env (root:root, 600),
+# NOT a repo-root .env -- confirmed live, not assumed: systemd's
+# EnvironmentFile= is read by PID1 itself (SELinux domain init_t),
+# before the process is forked/exec'd as User=. A file under a user's
+# home directory is labeled user_home_t by default, which init_t's
+# policy denies reading (a real AVC denial hit on first start attempt,
+# not a Unix-permission issue -- `ls -Z` on the two paths and
+# `ausearch -m avc` confirmed it). Anything created directly under
+# /etc/ gets etc_t automatically, which init_t can read -- the same
+# reason /etc/sysconfig/* is the standard RHEL convention for exactly
+# this. Since PID1/root does the reading, root:root 600 is correct;
+# the User=user child process never reads this file itself, it just
+# inherits the already-parsed environment.
+
+[Unit]
+Description=zero-trust-mcp -- deny-by-default MCP gateway (Google Drive + Slack)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=user
+Group=user
+WorkingDirectory=/home/user/zero-trust-mcp
+EnvironmentFile=/etc/zero-trust-mcp.env
+ExecStart=/home/user/zero-trust-mcp/venv/bin/python3 -m zero_trust_mcp.server
+Restart=on-failure
+RestartSec=10s
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=zero-trust-mcp
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/user/zero-trust-mcp/logs /home/user/zero-trust-mcp/secrets
+
+[Install]
+WantedBy=multi-user.target

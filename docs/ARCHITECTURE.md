@@ -190,12 +190,81 @@ up a server added mid-session -- a real client-side constraint, not a
 gateway bug. A fresh session (this project's very next one) would see
 it immediately.
 
+## Deployment: persistent systemd service (session 3)
+
+`deploy/zero-trust-mcp.service`, modeled directly on the portfolio's
+real precedent for an always-on Python daemon --
+`/etc/systemd/system/okta-poller.service` -- not MIG's oneshot+timer
+units, which are periodic jobs and structurally the wrong shape for
+"must stay up and listening." System-level (not user-level), `Type=
+simple`, `User=`/`Group=user`, the venv's absolute `python3`
+invoked directly (systemd doesn't run through a login shell, so venv
+activation scripts don't apply), `Restart=on-failure`/`RestartSec=10s`
+(deliberately not `always` -- a clean, deliberate exit should stay
+stopped, only a real crash should come back automatically),
+`StandardOutput=`/`StandardError=journal`, hardened from the start
+(`NoNewPrivileges=true`, `ProtectSystem=strict`, `ReadWritePaths=`
+scoped to exactly the two paths the process writes to -- confirmed by
+grepping every `open(...,"w")`/`os.makedirs` call in `src/` before
+writing the unit, not assumed).
+
+**Real secrets file location, discovered live, not assumed**:
+`EnvironmentFile=/etc/zero-trust-mcp.env` (root:root, mode 600) -- NOT
+a repo-root `.env`. The first live start attempt failed with `Failed to
+load environment files: Permission denied`; `ausearch -m avc` showed a
+real SELinux AVC denial, not a Unix-permission problem: `EnvironmentFile=`
+is read by PID1 itself (SELinux domain `init_t`) before the process is
+forked/exec'd as `User=`, and a file under a user's home directory is
+labeled `user_home_t` by default, which `init_t`'s targeted policy
+denies reading. Anything created directly under `/etc/` gets `etc_t`
+automatically, which `init_t` can read -- the same reason
+`/etc/sysconfig/*` is the standard RHEL convention for exactly this.
+Since PID1/root does the reading (not the `User=user` child, which
+never touches this file itself -- it just inherits the already-parsed
+environment), `root:root 600` is correct and tighter than the
+originally-planned `user:user 600`.
+
+**Log rotation**: `deploy/zero-trust-mcp.logrotate` for
+`logs/audit.jsonl` (size-capped at 10M, 5 rotations, compressed). Safe
+as a plain rename-and-recreate rotation (no `copytruncate` needed)
+because `AuditLogger.record()` reopens the file by path on every write
+rather than holding a long-lived handle. Motivated by a live example of
+the failure mode being avoided: `/opt/okta-poller/logs/okta-events.log`
+is already 88MB+ with no rotation configured anywhere on this host.
+journald's own compiled-in auto-vacuum (no `SystemMaxUse=` override
+present in `journald.conf`, confirmed via `journalctl --disk-usage`
+showing ~10MB total) is relied on as-is for stdout/stderr -- no
+additional config needed there.
+
+**Network exposure**: unchanged and confirmed under systemd --
+`ZTMCP_HOST` still defaults to `127.0.0.1`; `ss -tlnp` after a real
+start showed the process listening only on `127.0.0.1:8787`, never
+`0.0.0.0`.
+
+**Proven live** (this session, using `deploy/zero-trust-mcp.service`
+installed to `/etc/systemd/system/`): `systemctl start` -> real
+`✔ Connected` via `claude mcp add --transport http`/`list` against the
+systemd-managed process; the real `tools/call` deny path exercised via
+the official `mcp` client SDK (same pattern as session 1, since this
+session's own tool list still predates the mid-session registration)
+landed correctly in the real audit log; a real `sudo kill -9` on the
+main PID, confirmed `Restart=on-failure` brought the service back
+(`Active: active (running)` with a new PID) within `RestartSec=10s`,
+and a fresh client session against the restarted process both
+re-connected cleanly (no stuck/ambiguous state -- a fresh `initialize`
+handshake, not a hang) and was still correctly denied by default,
+proving non-negotiable #1 holds across a real crash+restart, not just
+in theory. `sudo logrotate --debug` confirmed the rotation config
+parses and correctly evaluates the size threshold. Finished with a
+clean `claude mcp remove`, `systemctl stop`, and `systemctl disable` --
+nothing left auto-starting on next boot for this still-v1 unit file.
+
 ## Deferred to a later session
 
 A real allow-list policy file format (still a plain Python dict);
-correlation with `ciem-engine`/MIG findings (non-negotiable #4); systemd
-deployment. Real forwarding itself (session 2) is built and unit-tested
-against fakes; the real Drive live proof specifically is deferred to
-session 3, pending the real interactive GCP project/OAuth-client
-registration and consent flow (`scripts/drive_oauth_setup.py`) that
-only Renee can complete.
+correlation with `ciem-engine`/MIG findings (non-negotiable #4). Real
+forwarding itself (session 2) is built and unit-tested against fakes;
+the real Drive/Slack live proofs specifically are still deferred,
+pending the real interactive Slack app creation and GCP project/
+OAuth-client registration + consent flow (`scripts/drive_oauth_setup.py`)
+that only Renee can complete.

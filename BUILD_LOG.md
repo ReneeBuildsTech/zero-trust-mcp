@@ -141,3 +141,104 @@ Drive) that didn't happen this session.
 
 Full findings, design reasoning, and the six mid-session design
 refinements: `HANDOFF.md`, session 2.
+
+## Session 3 (2026-09-17) — Persistent systemd service, live-proven including restart/reconnect
+
+Real investigation before writing any unit file:
+
+- Read MIG's actual units (`mcig-reconcile`, `mcig-heartbeat`,
+  `iam-auditor-scan`) -- all user-level, `Type=oneshot` + `.timer`
+  pairs, the wrong shape for "must stay up and listening." The real
+  precedent is `/etc/systemd/system/okta-poller.service` -- a genuine
+  always-on daemon, confirmed live (`Active: active (running)` for 2
+  days). Modeled the new unit directly on it: `Type=simple`, system-
+  level, `User=`/`Group=user`, absolute venv `python3`,
+  `Restart=on-failure`/`RestartSec=10s` (not `always`), journald
+  logging, `NoNewPrivileges=true` + `ProtectSystem=strict` +
+  `ReadWritePaths=` built in from the start rather than added after
+  the fact (`okta-poller.service.pre-hardening.bak` shows it wasn't,
+  originally).
+- Grepped every `open(...,"w")`/`os.makedirs` call in `src/` before
+  deciding `ReadWritePaths=` -- exactly two real write targets:
+  `logs/audit.jsonl` and `secrets/drive_token_cache.json`, both under
+  the repo root, nothing needed moving.
+- Confirmed no other relative-path default exists besides the one
+  already flagged (`ZTMCP_AUDIT_LOG_PATH`'s `"logs/audit.jsonl"`
+  fallback in `server.py`) -- fixed by documenting/using an absolute
+  path, same discipline as `ZTMCP_DRIVE_TOKEN_CACHE_PATH`.
+- Confirmed no in-code dotenv loading exists anywhere -- `EnvironmentFile=`
+  needs no code changes to work with the existing `os.environ.get()`
+  pattern.
+- Confirmed `okta-poller`/`iam-auditor-scan` unit files are mode 644
+  (world-readable) -- fine for their non-secret values, not a pattern
+  to copy for a unit that needs to reference a file with a real Slack
+  bot token and Drive client secret in it.
+- Confirmed via `journalctl --disk-usage` and `journald.conf` that
+  journald's default auto-vacuum is already keeping usage small (~10MB)
+  with no explicit override present -- no extra config needed there.
+  Confirmed via a live, un-rotated 88MB+ example already in this
+  portfolio (`okta-poller`'s own log) that the audit log needed an
+  explicit rotation policy, and confirmed `AuditLogger.record()`
+  reopens its file by path on every write (no long-lived handle), so a
+  plain rename-based `logrotate` rotation is safe with no
+  `copytruncate`.
+
+Built: `deploy/zero-trust-mcp.service` (system-level unit),
+`deploy/zero-trust-mcp.logrotate`. Created `secrets/` (mode 700).
+Updated `.env.example` for the absolute-path `ZTMCP_AUDIT_LOG_PATH`
+and to document the real secrets file's actual location.
+
+**A real design correction, found live, not assumed**: the first
+`systemctl start` failed -- `Failed to load environment files:
+Permission denied`. Not a Unix-permission bug: `ausearch -m avc` showed
+a genuine SELinux AVC denial (`init_t` denied reading a `user_home_t`
+file). `EnvironmentFile=` is read by PID1 itself, before the process is
+forked as `User=user` -- a file under a user's home directory can't
+be read by `init_t`'s policy no matter its Unix permissions. Fixed by
+moving the real secrets file to `/etc/zero-trust-mcp.env` (root:root,
+mode 600 -- tighter than the originally-planned `user:user`,
+since PID1/root is the only reader), which gets `etc_t` automatically
+just by living under `/etc/` -- the same reason `/etc/sysconfig/*` is
+the standard RHEL pattern. No code changes needed; only the unit file
+and `.env.example`'s documentation changed.
+
+**Real test results**: `python -m pytest tests/ -q` -> **38 passed**
+(no test changes this session -- this was a deployment-layer session,
+not an application-logic one).
+
+**Proven live, not assumed**:
+1. `sudo systemctl start zero-trust-mcp.service` -> `active (running)`,
+   process owned by `user` (not root), listening only on
+   `127.0.0.1:8787` (`ss -tlnp` confirmed) -- non-negotiable network
+   exposure requirement held under systemd, not just in code.
+2. `claude mcp add --transport http` + `claude mcp list`/`get` ->
+   real `✔ Connected` against the systemd-managed process.
+3. The real `tools/call` deny path, exercised via the official `mcp`
+   client SDK directly (this session's own tool list still predates
+   the mid-session registration, the same limitation session 1 found)
+   -- both denial modes (no allow-list entry; no token at all) worked
+   and landed in the real audit log with the exact expected reasons.
+4. `sudo kill -9` on the real main PID -> `Restart=on-failure` brought
+   the service back automatically within `RestartSec=10s` (confirmed
+   new PID, confirmed re-listening). A fresh client session against
+   the restarted process reconnected cleanly (a normal fresh
+   `initialize` handshake, not a hang or stuck state) and was still
+   correctly denied by default -- non-negotiable #1 confirmed to hold
+   across a real crash+restart, not just by inspection of the source.
+5. `sudo logrotate --debug` confirmed the rotation config parses
+   correctly and evaluates the size threshold as expected.
+6. Cleaned up: `claude mcp remove`, `sudo systemctl stop`, `sudo
+   systemctl disable` -- confirmed `inactive`/`disabled` afterward, so
+   nothing auto-starts on next boot for this still-v1 unit file.
+
+**Sudo commands run this session** (a clean record, as requested):
+`cp` (unit file + logrotate config into `/etc/`), `chown`/`chmod` on
+`/etc/zero-trust-mcp.env`, `systemctl daemon-reload`, `systemctl
+enable`, `systemctl start` (twice -- first attempt failed on the
+SELinux issue above), `kill -9` on the main PID, `systemctl status`
+(read-only), `systemctl stop`, `systemctl disable`, `logrotate
+--debug` (read-only/dry-run), `ausearch`/`journalctl` (read-only,
+investigation).
+
+Full findings, design reasoning, and the real SELinux correction:
+`HANDOFF.md`, session 3.

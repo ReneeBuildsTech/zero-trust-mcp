@@ -1,0 +1,22 @@
+# zero-trust-mcp audit log rotation.
+#
+# AuditLogger.record() (src/zero_trust_mcp/audit.py) reopens the file
+# by path on every write -- it never holds a long-lived file handle --
+# so a plain rename-and-recreate rotation is safe here with no
+# copytruncate/reload signal needed: the next record() call just opens
+# the fresh file logrotate created at the same path.
+#
+# Rationale for rotating at all: this portfolio has a live example of
+# what happens without it -- /opt/okta-poller/logs/okta-events.log is
+# already 88MB+ with no rotation configured anywhere on this host.
+#
+# Install: sudo cp deploy/zero-trust-mcp.logrotate /etc/logrotate.d/zero-trust-mcp
+
+/home/user/zero-trust-mcp/logs/audit.jsonl {
+    size 10M
+    rotate 5
+    compress
+    missingok
+    notifempty
+    create 600 user user
+}
