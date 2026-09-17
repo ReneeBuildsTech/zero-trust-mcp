@@ -259,12 +259,103 @@ parses and correctly evaluates the size threshold. Finished with a
 clean `claude mcp remove`, `systemctl stop`, and `systemctl disable` --
 nothing left auto-starting on next boot for this still-v1 unit file.
 
+## Non-negotiable #4: compounds with CIEM/MIG findings (session 4)
+
+`src/zero_trust_mcp/findings.py` -- exporter only, no joiner (see
+tradeoff below), same real-vs-blocked honesty ciem-engine's own MIG
+correlation session used.
+
+**What a zero-trust-mcp "finding" is, and why not raw audit rows**: a
+single `denied` audit event is deny-by-default working correctly, not
+evidence of anything wrong -- mapping every denial 1:1 onto a finding
+would misrepresent normal operation as a security finding. The real
+signal is a *pattern*: `detect_repeated_denials()` groups real audit
+events by `(identity, tool_name)`, counts `denied` events (never
+`forwarding_error` -- that's an operational/backend-health signal, not
+an over-privilege one, and deliberately out of scope for this
+non-negotiable) within a fixed `window_days` lookback (default 7,
+inclusive lower bound -- undecayed, not a rolling/sliding scan; a
+rate-based "N within any span" version would be the more expressive
+long-term evolution of this but needs a sliding-window scan, not built
+this session), and emits one `ZeroTrustFinding` per pair whose count
+meets `threshold` (default 3). Both defaults are documented,
+deliberately simple, not empirically tuned -- same spirit as
+ciem-engine's `COMBINED_CONFIDENCE_BOOST`.
+
+**Identity overlap -- checked empirically, confirmed zero, same wall
+ciem-engine already hit**: zero-trust-mcp's only real identity today is
+`claude-code` (session 1's static bearer-token map). Checked directly
+against MIG's real `config/identity_map.json` (`admin-user`,
+`guest-eve`, `guest-frank`, `orphan-drift-user`, `orphan-svc`) and
+identity-fixtures' real roster/identity-map CSVs (500 EMP-numbered
+employees + service accounts) -- `claude-code` appears in neither.
+Real end-to-end correlation is blocked on the same identity-population
+reconciliation gap ciem-engine's `BUILD_LOG.md` (session 10) already
+documented honestly, not a new gap and not worked around here.
+
+**Schema: reuse the shape, not the code**. This portfolio's real
+interop mechanism between these repos is a shared JSONL row shape
+feeding sibling Glue tables (confirmed by reading ciem-engine's
+`correlation/mig_correlation.py` docstring and MIG's
+`scripts/s3_ingest.py::export_to_shared_lake()` directly) -- never a
+shared Python import; `iam-auditor-ai` (P4) got its own sibling table
+rather than importing ciem-engine's `Finding` for exactly this reason.
+`ZeroTrustFinding` is therefore a small, local dataclass (not an
+import of `ciem_engine.findings.Finding`), and `to_shared_lake_record()`
+produces the identical top-level row shape ciem-engine's does:
+
+| field | zero-trust-mcp's real content |
+|---|---|
+| `run_timestamp` | caller-supplied ISO timestamp for the detection run (not per-finding) |
+| `finding_id` | `f"{identity}:{finding_type}:{tool_name}"`, e.g. `claude-code:repeated_denied_tool_access:drive_list_files` |
+| `finding_type` | plain string, currently only ever `"repeated_denied_tool_access"` -- not an import of `ciem_engine.findings.FindingType` |
+| `identity` | **the literal join key**: the bearer-token-resolved agent identity string from `identity.py`'s `resolve_identity()` -- e.g. `"claude-code"`. Any future correlation work joins on this value against MIG's `identity` / ciem-engine's `identity_id` columns. Confirmed zero real overlap today (above) -- this is a statement of the join key's shape and meaning, not a claim that it currently matches anything. |
+| `detail` | producer-specific, same established precedent as MIG-vs-ciem-engine already having different `detail` shapes: `{tool_name, denial_count, confidence, rationale, verified_safe}` |
+| `remediated` | always `0` -- no remediation mechanism exists here, kept as a real column so a future cross-table `UNION` query doesn't need a schema-shape special case, same reasoning ciem-engine used for its own `remediated` |
+
+`confidence` inside `detail` is always `None`, never fabricated -- a
+denial count is a real, computed number, not a probabilistic
+confidence score. Same trap ciem-engine's `SHADOWED_GRANT` finding type
+and its `CorrelatedFinding.combined_confidence` bug already
+documented; `verified_safe` is always `False` for the same
+always-the-same-default-for-UNION-compatibility reason as `remediated`.
+
+**Which side owns the join -- exporter only, no joiner, and why**:
+ciem-engine's `correlate_with_mig_findings()` is explicitly a
+stand-in for a not-yet-existing Athena join (no live shared Glue table
+for ciem-engine exists yet either), and its actual join logic is
+already generic -- it groups by `row["identity"]`/`row["finding_type"]`
+on any correctly-shaped `list[dict]`, nothing MIG-specific about the
+mechanism itself. Since zero-trust-mcp would hit the exact same
+zero-overlap wall a new joiner would just re-document, building a
+second, duplicate in-process joiner here would be pure duplication for
+a correlation that's blocked on the same root cause regardless of
+which side implements it. zero-trust-mcp is an exporter only this
+session: real output in the compatible shape, proven correct against
+its own real audit-event shape, leaving the actual join to the
+existing mechanism (or a future shared Athena query across sibling
+tables) once real overlapping identity data exists to join against.
+
+**Tests**: `tests/test_findings.py` -- threshold boundary (below/at/
+above), `forwarding_error`/`allowed` events never counted, independent
+`(identity, tool_name)` pairs, window boundary (exactly at cutoff
+included, just inside included, just outside excluded, old-vs-recent
+split correctly), custom `threshold`/`window_days` honored,
+`confidence` always `None`, `verified_safe` defaults `False`,
+`to_shared_lake_record()` shape. `python -m pytest tests/ -q` ->
+**53 passed** (38 prior + 15 new).
+
+**Explicitly not built**: a zero-trust-mcp-side joiner; live
+Athena/Glue provisioning for a future `okta_siem_db.zero_trust_mcp_findings`
+sibling table; any change to `identity.py`/`policy.py`.
+
 ## Deferred to a later session
 
-A real allow-list policy file format (still a plain Python dict);
-correlation with `ciem-engine`/MIG findings (non-negotiable #4). Real
+A real allow-list policy file format (still a plain Python dict). Real
 forwarding itself (session 2) is built and unit-tested against fakes;
 the real Drive/Slack live proofs specifically are still deferred,
 pending the real interactive Slack app creation and GCP project/
 OAuth-client registration + consent flow (`scripts/drive_oauth_setup.py`)
-that only Renee can complete.
+that only Renee can complete. Real end-to-end correlation for
+non-negotiable #4, pending the identity-population reconciliation
+decision described above.

@@ -242,3 +242,72 @@ investigation).
 
 Full findings, design reasoning, and the real SELinux correction:
 `HANDOFF.md`, session 3.
+
+## Session 4 (2026-09-17) — Non-negotiable #4, exporter built and tested, real correlation honestly blocked
+
+Real investigation before writing any code, following ciem-engine's own
+MIG-correlation session (`findings/types.py`,
+`correlation/mig_correlation.py`, `BUILD_LOG.md` session 10) as prior
+art rather than reinventing:
+
+- **Identity overlap, checked empirically**: zero-trust-mcp's only real
+  identity (`claude-code`) checked directly against MIG's real
+  `config/identity_map.json` and identity-fixtures' real roster/
+  identity-map CSVs -- zero overlap on both, confirmed with `grep`, not
+  assumed. Same wall ciem-engine's own session already hit and
+  documented.
+- **Finding granularity**: a single `denied` audit event is
+  deny-by-default working correctly, not a finding -- the real signal
+  is a pattern (an identity repeatedly denied the same tool), not a
+  raw per-event record.
+- **Schema reuse without a shared import**: this portfolio's real
+  interop mechanism between these repos is a shared JSONL row shape
+  feeding sibling Glue tables, never a shared Python import (confirmed
+  by reading `mig_correlation.py`'s own docstring and MIG's
+  `s3_ingest.py::export_to_shared_lake()` directly) -- `iam-auditor-ai`
+  got its own sibling table for exactly this reason. Built a local
+  dataclass producing ciem-engine's identical top-level row shape
+  rather than importing `ciem_engine.findings.Finding`.
+- **Which side owns the join**: ciem-engine's `correlate_with_mig_findings()`
+  is a generic, already-working stand-in for a not-yet-existing Athena
+  join -- building a second, duplicate in-process joiner in
+  zero-trust-mcp would just re-hit and re-document the same
+  zero-overlap wall. Built as an exporter only, no joiner.
+- **The `combined_confidence` trap, watched for explicitly**: a denial
+  count is a real, computed number, not a probabilistic confidence
+  score -- `confidence` stays `None`, always, never fabricated to
+  satisfy the field's type.
+
+Built: `src/zero_trust_mcp/findings.py` -- `ZeroTrustFinding`,
+`detect_repeated_denials(audit_events, threshold=3, window_days=7)`
+(both defaults documented, deliberately simple, not empirically
+tuned), `to_shared_lake_record()`. The `window_days` fixed lookback
+(added per explicit instruction, replacing an unbounded-history count
+in the originally proposed scope) excludes denials older than the
+window entirely rather than down-weighting them -- a rate-based
+"N within any rolling span" version is documented as the more
+expressive long-term evolution, deliberately not built this session.
+
+Tests: `tests/test_findings.py` -- 15 new tests covering threshold
+boundaries, `forwarding_error`/`allowed` exclusion, independent
+identity/tool pairs, the window boundary (exactly-at/just-inside/
+just-outside/old-vs-recent-split), custom threshold/window overrides,
+`confidence` always `None`, `verified_safe` defaults `False`,
+`to_shared_lake_record()`'s exact shape. `python -m pytest tests/ -q`
+-> **53 passed** (38 prior + 15 new).
+
+Documented in `docs/ARCHITECTURE.md`: the full non-negotiable #4
+section, including an explicit table of every top-level shared-lake
+field and what zero-trust-mcp puts in it -- in particular, `identity`
+is spelled out as the literal join key (the bearer-token-resolved
+agent identity string from `identity.py`), not left to be inferred
+only by reading code.
+
+**Not built, honestly** (matching ciem-engine's own precedent for this
+exact situation): live Athena/Glue provisioning for a
+`zero_trust_mcp_findings` sibling table; a zero-trust-mcp-side joiner;
+real end-to-end correlation against actual MIG/ciem-engine output --
+blocked on the same identity-population reconciliation gap ciem-engine
+already documented, not faked or worked around here.
+
+Full findings and design reasoning: `HANDOFF.md`, session 4.
