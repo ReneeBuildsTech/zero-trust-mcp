@@ -17,39 +17,68 @@ in order for a human to ever grant it anything. Every request this
 middleware sees is still logged, regardless of method, for a complete
 trail (not just tools/call).
 
-## Forwarding failures are audited too, and are never a silent allow
+## Forwarding failures: audited in tools.py now, not here (session 6)
 
-A policy-allowed call still runs a real backend call (tools.py's
-handlers now call into backends/). This module is the single place
-that awaits call_next() and is therefore also the single place that
-can observe a real backend failure (network error, timeout, expired
-Drive credential). Such a failure is caught here and logged with
-decision="forwarding_error" -- a value distinct from "denied" (see
-audit.py's AuditEvent docstring for why they must not be conflated)
--- and the caller gets a generic, non-leaky error message back. The
-full failure detail (backend error text, exception repr) goes only to
-the audit log, never into the MCP response returned to the calling
-agent -- the audit trail is allowed to be as detailed as it needs to
-be; a response an untrusted-by-default caller can read is not the
-place for that detail.
+Through session 5, this module caught a forwarding failure itself,
+inside a `try/except` around `call_next()`. That was based on a wrong
+assumption about the real `mcp` SDK, proven wrong live: `MCPServer.
+_handle_call_tool()` (the actual registered `tools/call` handler,
+which `call_next()` resolves to) catches every exception a tool
+handler raises and returns a normal `CallToolResult(is_error=True)` --
+it never re-raises. This module's old `try/except` around `call_next()`
+was therefore unreachable dead code; a real backend failure was being
+logged as `"allowed"`. See `forwarding.py`'s module docstring and
+`docs/ARCHITECTURE.md`'s non-negotiable #3 section for the full
+investigation and why the fix has to live in `tools.py`, where the
+original exception is still intact, not here.
+
+This module's own responsibility is now narrower but still correct:
+call `call_next()`, and log `"allowed"` only if the result it returns
+is *not* an error -- if it is, `tools.py`'s handler (via
+`forwarding.run_forwarding_call()`) has already logged the real
+`forwarding_error` row itself, and logging `"allowed"` here too would
+double-log the same request. `decision="forwarding_error"` stays a
+value distinct from `"denied"` (see `audit.py`'s `AuditEvent`
+docstring) -- just written from a different call site than session 2
+originally put it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp_types import CallToolResult, TextContent
 
 from .audit import AuditLogger
-from .backends import DriveTokenRefreshError
 from .identity import resolve_identity
 from .policy import is_allowed
 
-_GENERIC_FORWARDING_ERROR_MESSAGE = (
-    "zero-trust-mcp: this request was allowed by policy, but the upstream "
-    "backend call failed. Ask an operator to check the audit log for details."
-)
+
+def _result_is_error(result: Any) -> bool:
+    """Whether `call_next()`'s return value represents an error result.
+
+    Confirmed live, not assumed: `ServerRunner._inner`
+    (`mcp/server/runner.py`) serializes the handler's `CallToolResult`
+    into a plain wire dict (`model_dump(by_alias=True, ...)`, wire key
+    `isError`) *inside* the middleware chain, before `call_next()` ever
+    returns control to us -- so `result` here is ordinarily a dict with
+    an `isError` key, not a `CallToolResult` object with an `is_error`
+    attribute. An earlier version of this function used
+    `getattr(result, "is_error", False)`, which silently returns
+    `False` for any dict (a dict has no such attribute, regardless of
+    its own keys) -- a real, reproduced-live double-logging bug: every
+    allowed call logged `"allowed"` even when the handler had already
+    logged a `forwarding_error`. Caught only by testing against the
+    real running systemd process, not unit tests with a hand-written
+    fake `call_next` that (wrongly) returned a `CallToolResult` object
+    directly. Checks both shapes defensively -- a dict (the real,
+    common case) and a bare object (in case some caller ever bypasses
+    serialization)."""
+    if isinstance(result, Mapping):
+        return bool(result.get("isError", False))
+    return bool(getattr(result, "is_error", False))
 
 
 class ZeroTrustMiddleware(ServerMiddleware[Any]):
@@ -80,47 +109,22 @@ class ZeroTrustMiddleware(ServerMiddleware[Any]):
         tool_name = tool_name if isinstance(tool_name, str) else None
 
         if is_allowed(identity, tool_name or ""):
-            try:
-                result = await call_next(ctx)
-            except DriveTokenRefreshError as exc:
+            result = await call_next(ctx)
+            # A tool handler that hit a real backend failure has already
+            # logged its own forwarding_error row (see tools.py/
+            # forwarding.py) and returned a CallToolResult(is_error=True)
+            # -- not raised -- so logging "allowed" here too would
+            # double-log the same request. See _result_is_error()'s own
+            # docstring for why this can't be a plain attribute check.
+            if not _result_is_error(result):
                 self.audit_logger.record(
                     identity=identity,
                     method=ctx.method,
                     tool_name=tool_name,
-                    decision="forwarding_error",
-                    reason=(
-                        f"drive_token_refresh_failed: {exc} -- integration-wide, "
-                        "not just this one call; likely needs Drive re-consent "
-                        "(scripts/drive_oauth_setup.py), not a transient retry"
-                    ),
+                    decision="allowed",
+                    reason="explicit allow-list entry matched, forwarded successfully",
                     request_id=request_id,
                 )
-                return CallToolResult(
-                    content=[TextContent(type="text", text=_GENERIC_FORWARDING_ERROR_MESSAGE)],
-                    is_error=True,
-                )
-            except Exception as exc:
-                self.audit_logger.record(
-                    identity=identity,
-                    method=ctx.method,
-                    tool_name=tool_name,
-                    decision="forwarding_error",
-                    reason=f"forwarding_failed: {exc!r}",
-                    request_id=request_id,
-                )
-                return CallToolResult(
-                    content=[TextContent(type="text", text=_GENERIC_FORWARDING_ERROR_MESSAGE)],
-                    is_error=True,
-                )
-
-            self.audit_logger.record(
-                identity=identity,
-                method=ctx.method,
-                tool_name=tool_name,
-                decision="allowed",
-                reason="explicit allow-list entry matched, forwarded successfully",
-                request_id=request_id,
-            )
             return result
 
         reason = (

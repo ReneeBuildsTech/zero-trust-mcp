@@ -392,3 +392,117 @@ audit-trail-accuracy gap worth its own focused session. Not touched
 here; outside this session's scope.
 
 Full findings and design reasoning: `HANDOFF.md`, session 5.
+
+## Session 6 (2026-09-17) — Fixed the forwarding_error reachability bug, found a second instance of the same bug class while fixing it
+
+Real investigation before writing any code -- read the actual
+installed `mcp` SDK source (not from memory):
+
+- `ToolManager.call_tool()` has no try/except. `Tool.run()`
+  (`mcp/server/mcpserver/tools/base.py`) catches a handler's exception
+  but re-raises it (as `ToolError`/`UnexpectedToolError`) -- still
+  raised, not swallowed. The actual swallowing is one level up, in
+  `MCPServer._handle_call_tool()` (`server.py`) -- the real registered
+  `tools/call` handler, which sits *below* `ZeroTrustMiddleware` and
+  has its own unconditional `except Exception: return
+  CallToolResult(..., is_error=True)`, never re-raising. Session 5's
+  hypothesis confirmed and precisely located.
+- Blast radius checked piece by piece: the backend-level timeout catch
+  was always correct and unaffected; the generic caller-facing message
+  was already true but by SDK accident (`UnexpectedToolError`'s own
+  hardcoded text), not by our own design; `DriveTokenRefreshError`'s
+  distinguishable signature was a real, live gap (unreachable dead
+  code); the deny path is unaffected (confirmed by reading the code
+  structure -- the deny branch never calls `call_next()` at all);
+  `findings.py`'s `detect_repeated_denials()` is unaffected (a
+  misrecorded `"allowed"` row is excluded the same way a correct
+  `"forwarding_error"` row would have been).
+- Confirmed live that a tool handler can accept an injected `ctx:
+  Context` parameter (`t.context_kwarg` on the registered `Tool`
+  objects) and that `Context.headers`/`Context.request_id` expose the
+  same data `middleware.py` already uses -- and that a handler
+  returning a `CallToolResult` object directly passes through
+  `FuncMetadata.convert_result()` unchanged.
+
+Built:
+
+- `src/zero_trust_mcp/forwarding.py` (new) -- `run_forwarding_call()`,
+  the one shared function every real tool handler routes through
+  (rather than five independent try/except blocks). Catches
+  `DriveTokenRefreshError` and `BackendForwardingError` with their
+  existing distinguishing reasons, plus a bare `except Exception` for
+  anything unanticipated (logged as `"unexpected_error: ..."`, still
+  audited, never silently allowed through).
+- `tools.py` -- all 5 handlers now accept `ctx: Context` and route
+  through `run_forwarding_call()`. `register_tools()` now takes the
+  same `AuditLogger` instance `server.py` passes to
+  `ZeroTrustMiddleware` -- confirmed to be the literal same singleton
+  via a dedicated test (`AuditLogger.__init__` spied, asserted called
+  exactly once during `build_server()`), not two loggers pointed at
+  the same path.
+- `middleware.py` -- simplified: calls `call_next()`, logs `"allowed"`
+  only if the result isn't an error. This IS a deliberate reversal of
+  session 2's "middleware is the sole audit-writing point" principle,
+  documented explicitly (module docstring, `tools.py`'s docstring, and
+  `docs/ARCHITECTURE.md`) so a future session doesn't "fix" it back to
+  the broken pattern without reading why.
+
+**A second, humbling instance of the same bug class, caught only by
+the live proof this fix's own unit tests were supposed to guarantee
+against**: the first implementation's `if not getattr(result,
+"is_error", False)` passed all 77 unit/integration tests -- including
+tests written specifically to catch a double-logging bug -- and still
+double-logged every allowed call against the real systemd-managed
+process. Root cause: `ServerRunner._inner` (`mcp/server/runner.py`)
+serializes the handler's `CallToolResult` into a plain wire dict
+(`model_dump(by_alias=True, ...)`, wire key `isError`) *inside* the
+middleware chain, before `call_next()` ever returns to middleware --
+`result` is ordinarily a dict, never a `CallToolResult` object, so
+`getattr(result, "is_error", False)` silently returned `False` every
+time. The unit tests didn't catch it because their fake `call_next`
+functions returned real `CallToolResult` objects directly -- the exact
+same category of mistake session 2's tests made, one level deeper,
+while fixing session 2's mistake. Fixed with `_result_is_error()`,
+checking the dict/`isError` shape first and falling back to the
+object/`is_error` attribute defensively. Re-verified live afterward.
+
+**Real test results**: 77 passed (65 prior - 2 obsolete session-2
+tests removed + 4 new `test_forwarding.py` + 5 new
+`test_forwarding_integration.py` + 4 new/revised `test_middleware.py`
++ 1 new `test_server.py`). `test_forwarding_integration.py` wires a
+real `ZeroTrustMiddleware` and a real `run_forwarding_call()` together
+against one shared `AuditLogger` and asserts exactly one row for every
+real outcome (success, `BackendForwardingError`,
+`DriveTokenRefreshError`, an unanticipated exception, denial) -- not
+just that the right row exists, but that no path produces zero or two.
+
+**The general lesson, stated explicitly, not just the specific fix**:
+a test double's return shape is not evidence about what the real
+dependency actually returns -- a fake that compiles and returns
+something plausible is still just an assumption about the SDK's
+behavior until checked against a live run. This project's insistence
+on a live proof every session, not a green test suite alone, is the
+only reason this got caught before commit rather than shipped a
+second time.
+
+**Proven live, through the real systemd-managed process, after fixing
+the second bug instance above** (see `docs/ARCHITECTURE.md` for full
+detail): real generic `BackendForwardingError` (Drive) -> exactly one
+`forwarding_error` row, no double-log, deliberate generic caller
+message confirmed byte-for-byte; real `DriveTokenRefreshError` ->
+exactly one row, prefix intact; real generic `BackendForwardingError`
+via Slack (a different backend) -> exactly one row, confirming the fix
+isn't Drive-specific; the genuinely-unanticipated-exception fallback,
+initially covered only by unit/integration tests until caught as a gap
+before commit -- a `ValueError` temporarily injected into
+`backends/drive.py::list_files()` (reverted immediately after, `git
+diff` confirmed clean) -> exactly one row, `unexpected_error` prefix,
+no double-log; deny path re-confirmed unaffected (`drive_share_file`
+still exactly one `denied` row, `call_next()` never invoked); real
+success remains honestly blocked on the still-open Slack/Drive
+credential gap (proven instead via the real, non-SDK-mocked
+integration test). Real policy file restored, clean restart, clean
+`systemctl stop`/`disable` teardown.
+
+Full findings, the double-bug narrative, and design reasoning:
+`HANDOFF.md`, session 6.

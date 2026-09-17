@@ -39,7 +39,11 @@ def build_server() -> MCPServer:
         ),
         middleware=[ZeroTrustMiddleware(audit_logger)],
     )
-    register_tools(server)
+    # Same audit_logger instance passed to both -- one shared singleton,
+    # not two AuditLoggers independently pointed at the same path. See
+    # tools.py's register_tools() docstring and docs/ARCHITECTURE.md's
+    # non-negotiable #3 section for why tools.py needs it too now.
+    register_tools(server, audit_logger)
     return server
 
 
