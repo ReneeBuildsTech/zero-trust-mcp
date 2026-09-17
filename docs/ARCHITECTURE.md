@@ -696,6 +696,70 @@ split correctly), custom `threshold`/`window_days` honored,
 Athena/Glue provisioning for a future `okta_siem_db.zero_trust_mcp_findings`
 sibling table; any change to `identity.py`/`policy.py`.
 
+## Non-negotiable #4 update: the identity-population reconciliation gap is closed for claude-code (later session)
+
+Session 4 above left real end-to-end correlation blocked on the same
+identity-population gap ciem-engine's own MIG-correlation session hit:
+`claude-code` (zero-trust-mcp's only real identity) shares zero organic
+overlap with MIG's real `identity_map.json` identities or
+identity-fixtures' real AWS/GCP roster. That gap is now closed for this
+identity, but not by giving `claude-code` a fake membership in either
+population -- identity-fixtures shipped a real, committed
+`identity_bridge.json` (`identity_fixtures.load_identity_bridge()`)
+whose `nhi_registry` section is a structurally separate mechanism from
+the `bridges[]` MIG<->fixture alias list: a registry of real, external,
+non-fixture identities. Its one real entry is `claude-code` itself
+(`principal_type: "ai_agent"`, `source_system: "zero-trust-mcp"`,
+`source_of_truth_ref` pointing at this repo's own real
+`policy/allowlist.json`) -- a direct registration of the real identity
+this repo already produces, not an alias standing in for a match that
+doesn't exist.
+
+**What changed on this repo's side**: `findings.py`'s
+`to_shared_lake_record()` now emits `correlation_basis: "declared_alias"`
+on every row, unconditionally -- not as an optional keyword the way
+ciem-engine's own `to_shared_lake_record()` takes it. ciem-engine's
+`Finding` population spans multiple real identity kinds (a direct
+identity-fixtures match, a bridge-translated MIG identity, or an
+NHI-registry resolution), so its own `correlation_basis` is conditional
+on which kind produced the row. `ZeroTrustFinding.identity_id` has
+exactly one real kind, always: the bearer-token-resolved agent identity
+from `identity.py`'s `resolve_identity()`, which is never a member of
+identity-fixtures' AWS/GCP population and never will be -- every real
+row this exporter ever produces is, by construction, the declared-alias/
+NHI-registry case. `tests/test_real_nhi_correlation.py` proves this
+against the real installed `identity-fixtures` package (a fresh,
+non-editable build from the real repo, not an editable/source-checkout
+shortcut, not an inline stand-in dict): a real `ZeroTrustFinding`
+produced by this repo's own `detect_repeated_denials()` carries an
+`identity` field that is the literal same string as
+`nhi_registry.entries[0].identity_name`, and a negative-control test
+(`test_an_identity_never_registered_as_an_nhi_does_not_falsely_resolve`)
+confirms an unregistered identity does *not* resolve, so the positive
+proof is a genuine lookup, not a tautology.
+
+**What this repo still does not do, and won't**: the actual join
+(`resolve_nhi_identity()`, reading this same real registry) lives on
+ciem-engine's side, proven there directly against the real installed
+package (`ciem-engine/tests/test_real_bridge_correlation.py`). This
+repo stays exporter-only, per the original session-4 architecture
+decision -- no `load_identity_bridge()` import, no join/correlation
+logic added to `src/`. `identity-fixtures` is a **dev-only** test
+dependency here (`pyproject.toml`'s `[project.optional-dependencies].dev`),
+proving this repo's real output is genuinely consumable by that join,
+not a claim that this repo performs it.
+
+**Still genuinely unresolved, and distinct from the above**: the
+`bridges[]` MIG<->fixture alias rows (`admin-user`/`guest-eve`/etc.)
+address a *different* identity population than `claude-code`'s NHI
+entry -- those remain declared aliases for MIG's human/service-account
+identities, not organic matches, and that part of the gap is
+unaffected by this update. It was never zero-trust-mcp's gap to close;
+`claude-code` never needed a `bridges[]`-style alias in the first
+place, since it was never part of either population to begin with.
+
+`python -m pytest -q` -> **80 passed** (77 prior + 3 new).
+
 ## Deferred to a later session
 
 A real allow-list policy file format (still a plain Python dict). Real
@@ -703,6 +767,10 @@ forwarding itself (session 2) is built and unit-tested against fakes;
 the real Drive/Slack live proofs specifically are still deferred,
 pending the real interactive Slack app creation and GCP project/
 OAuth-client registration + consent flow (`scripts/drive_oauth_setup.py`)
-that only Renee can complete. Real end-to-end correlation for
-non-negotiable #4, pending the identity-population reconciliation
-decision described above.
+that only Renee can complete. The identity-population reconciliation
+decision that previously blocked non-negotiable #4 is resolved for
+`claude-code` specifically (see the update above, this repo's own real
+NHI-registry proof) -- what's still deferred is provisioning the actual
+live `okta_siem_db.zero_trust_mcp_findings` Glue table and S3 write
+path so a real detection run's rows genuinely land in the shared lake,
+not just shape correctly for it.

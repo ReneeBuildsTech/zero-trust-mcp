@@ -153,12 +153,21 @@ def test_to_shared_lake_record_shape():
     )
     record = to_shared_lake_record(finding, run_timestamp="2026-09-17T12:00:00+00:00")
 
-    assert set(record.keys()) == {"run_timestamp", "finding_id", "finding_type", "identity", "detail", "remediated"}
+    assert set(record.keys()) == {
+        "run_timestamp",
+        "finding_id",
+        "finding_type",
+        "identity",
+        "detail",
+        "remediated",
+        "correlation_basis",
+    }
     assert record["run_timestamp"] == "2026-09-17T12:00:00+00:00"
     assert record["finding_id"] == "claude-code:repeated_denied_tool_access:drive_list_files"
     assert record["finding_type"] == "repeated_denied_tool_access"
     assert record["identity"] == "claude-code"
     assert record["remediated"] == 0
+    assert record["correlation_basis"] == "declared_alias"
     assert record["detail"] == {
         "tool_name": "drive_list_files",
         "denial_count": 5,

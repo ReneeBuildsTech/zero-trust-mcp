@@ -506,3 +506,79 @@ integration test). Real policy file restored, clean restart, clean
 
 Full findings, the double-bug narrative, and design reasoning:
 `HANDOFF.md`, session 6.
+
+## Session 7 (2026-09-17) — Non-negotiable #4 caught up to identity-fixtures' real bridge/NHI registry
+
+A prior status-review session confirmed session 4's exporter had gone
+stale: identity-fixtures had since shipped a real, committed
+`identity_bridge.json` (`load_identity_bridge()`) with a `nhi_registry`
+section, and ciem-engine's own `to_shared_lake_record()` had gained an
+optional `correlation_basis` keyword plus a real `resolve_nhi_identity()`
+join path against it -- confirmed by reading both directly, not
+assumed. `findings.py`'s `to_shared_lake_record()` still emitted the
+pre-bridge row shape, and grepping this repo's `src/`/`tests/`/`docs/`
+for `correlation_basis`/`declared_alias`/`load_identity_bridge` found
+zero matches.
+
+**Read cross-repo before changing anything (read-only, no edits to
+either sibling repo)**: ciem-engine's `correlation/mig_correlation.py`
+in full -- `to_shared_lake_record(finding, run_timestamp, *,
+correlation_basis=None)` omits the key entirely when not given, since
+ciem-engine's own `Finding` population spans multiple identity kinds
+(direct fixture match, bridge-translated MIG identity, NHI
+resolution); `resolve_nhi_identity()` and
+`nhi_resolution_to_shared_lake_record()` are a structurally separate
+path for the NHI case specifically, not folded into the MIG-identity
+join. identity-fixtures' real `identity_bridge.json` read directly:
+`nhi_registry.entries[0]` is exactly `claude-code`
+(`principal_type: "ai_agent"`, `source_system: "zero-trust-mcp"`,
+`source_of_truth_ref` -> this repo's own `policy/allowlist.json`).
+Confirmed `findings.py`'s `ZeroTrustFinding.identity_id` is already the
+literal bearer-token-resolved identity string (e.g. `"claude-code"`,
+from `identity.py`'s `resolve_identity()`) -- already the exact same
+value as the registry's `identity_name`, needing no adjustment to
+become joinable.
+
+**Built**: `to_shared_lake_record()` now emits
+`correlation_basis: "declared_alias"` on every row, unconditionally --
+a deliberate divergence from ciem-engine's optional keyword, reasoned
+through explicitly in `findings.py`'s docstring: unlike ciem-engine,
+every real row this exporter ever produces is the NHI-registry case,
+since `claude-code` is never a member of identity-fixtures' AWS/GCP
+population and never will be. No join/correlation logic was added to
+`src/` -- this repo stays exporter-only, per the original session-4
+architecture decision; the actual join (`resolve_nhi_identity()`)
+stays on ciem-engine's side.
+
+**Real, non-mocked proof, not a structural-similarity claim**: added
+`identity-fixtures` as a **dev-only** dependency
+(`pyproject.toml`'s `[project.optional-dependencies].dev`, matching
+ciem-engine's own git dependency spec) and installed it into this
+repo's venv as a fresh, non-editable build from the real repo (`pip
+install /home/user/identity-fixtures` -- a real wheel build, not an
+editable/source-checkout shortcut). `tests/test_real_nhi_correlation.py`
+loads `identity_fixtures.load_identity_bridge()` for real and proves a
+real `ZeroTrustFinding`, produced by this repo's own
+`detect_repeated_denials()` from real audit-event-shaped dicts, carries
+an `identity` field that is the literal same string as the registry's
+`claude-code` entry -- plus a negative control
+(`test_an_identity_never_registered_as_an_nhi_does_not_falsely_resolve`)
+proving an unregistered identity does not falsely resolve, so the
+positive proof is a genuine lookup.
+
+**Docs brought current**: `docs/ARCHITECTURE.md` gained a new section
+distinguishing what's now closed (`claude-code`'s NHI path) from what's
+still genuinely unresolved and unrelated (the `bridges[]` MIG<->fixture
+alias rows for `admin-user`/`guest-eve`/etc. address a different
+identity population entirely, untouched by this session); the
+"Deferred to a later session" list no longer claims non-negotiable #4
+is blocked on identity-population reconciliation -- what's actually
+still deferred is live Athena/Glue provisioning for the export path.
+`README.md`'s stale "`docs/ARCHITECTURE.md` (once it exists)" line
+(never updated since session 1, despite the file being 708+ lines
+across 6 sessions) replaced with the real current status.
+
+**Real test results**: 80 passed (77 prior + 3 new
+`test_real_nhi_correlation.py` + 1 existing `test_findings.py` test
+updated in place for the new `correlation_basis` field, zero
+regressions). `python -m pytest -q`.

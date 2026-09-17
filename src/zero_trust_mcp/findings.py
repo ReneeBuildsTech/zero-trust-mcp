@@ -159,10 +159,35 @@ def to_shared_lake_record(finding: ZeroTrustFinding, run_timestamp: str) -> dict
     okta_siem_db.zero_trust_mcp_findings Glue table would read --
     identical top-level shape to ciem-engine's own
     to_shared_lake_record() (run_timestamp, finding_id, finding_type,
-    identity, detail, remediated), the actual interop contract; see
-    module docstring. The detail sub-object's fields are producer-
-    specific by established precedent. Pure shaping only -- no S3
-    write, no live table exists yet (see docs/ARCHITECTURE.md)."""
+    identity, detail, remediated, correlation_basis), the actual
+    interop contract; see module docstring. The detail sub-object's
+    fields are producer-specific by established precedent. Pure
+    shaping only -- no S3 write, no live table exists yet (see
+    docs/ARCHITECTURE.md).
+
+    ## correlation_basis is unconditional here, unlike ciem-engine's
+
+    ciem-engine's own to_shared_lake_record() takes correlation_basis
+    as an optional keyword, since ciem-engine's Finding population
+    spans multiple real identity kinds: a direct identity-fixtures
+    identity_id (no bridge involved, correlation_basis omitted), a
+    bridge-translated MIG identity ("declared_alias"), or the separate
+    NHI-resolution path. finding.identity_id here has exactly one real
+    kind, always: the bearer-token-resolved agent identity from
+    identity.py's resolve_identity() (see ZeroTrustFinding's own
+    docstring) -- e.g. "claude-code". That identity is never a member
+    of identity-fixtures' AWS/GCP population and never will be; its
+    only real join path into the shared lake is identity-fixtures'
+    nhi_registry (confirmed directly: nhi_registry's one real entry,
+    "claude-code", has identity_name == the exact literal value
+    finding.identity_id already holds, source_system ==
+    "zero-trust-mcp", source_of_truth_ref pointing at this repo's own
+    policy/allowlist.json -- see tests/test_real_nhi_correlation.py).
+    So every real row this function ever produces is, by construction,
+    a declared-alias/NHI-registry row -- there is no other case to be
+    conditional about, unlike ciem-engine's multi-population Finding
+    stream. "declared_alias" is therefore emitted on every row, not
+    passed as an optional keyword."""
     finding_id = f"{finding.identity_id}:{finding.finding_type}:{finding.tool_name}"
     return {
         "run_timestamp": run_timestamp,
@@ -180,4 +205,5 @@ def to_shared_lake_record(finding: ZeroTrustFinding, run_timestamp: str) -> dict
         # Always 0 -- zero-trust-mcp has no remediation action, matching
         # ciem-engine's own reasoning for keeping this column constant
         # rather than omitting it.
+        "correlation_basis": "declared_alias",
     }

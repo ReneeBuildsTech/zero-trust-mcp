@@ -8,14 +8,16 @@ Not a reference server with built-in access control: a real gateway that works w
 
 ## Status
 
-Early build. See `docs/ARCHITECTURE.md` (once it exists) for the real design and `BUILD_LOG.md` for session-by-session build history.
+v1 built and tested (80 passing tests, `python -m pytest -q`). See `docs/ARCHITECTURE.md` for the full technical design and investigation trail, and `BUILD_LOG.md` for session-by-session build history.
+
+Real Google Drive/Slack OAuth live-proofs and live Athena/Glue provisioning for the shared-lake export are still deferred (see `docs/ARCHITECTURE.md`'s "Deferred to a later session"). The systemd deployment is built and has been live-proven multiple times, but is stopped between sessions rather than left running continuously.
 
 ## Non-negotiables
 
-1. Deny-by-default — explicit allow-listing per agent identity
+1. Deny-by-default — explicit allow-listing per agent identity, fail-closed policy loading
 2. Real-time enforcement at invocation time
 3. Full audit trail — every tool-call attempt, approved and denied
-4. Compounds with `ciem-engine`/`multicloud-identity-governance` findings
+4. Compounds with `ciem-engine`/`multicloud-identity-governance` findings — exporter-only by design; real, non-mocked proof that this repo's real output resolves against identity-fixtures' real `nhi_registry` for its one real agent identity, `claude-code`
 5. Proven against a real agent (Claude Code itself)
 
 ## License
