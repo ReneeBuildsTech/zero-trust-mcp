@@ -1,0 +1,7 @@
+{
+  "_notes": {
+    "drive_share_file": "Tool-level grant only -- the role parameter (reader/writer/owner) is NOT enforced by policy yet. Granting this tool allows sharing at ANY role, not just reader. See docs/ARCHITECTURE.md, 'Non-negotiable #1: policy loading (session 5)', for why this is a deliberately deferred v2 extension, not an oversight.",
+    "_schema": "Real identities map to a list of real tool names (see src/zero_trust_mcp/tools.py's REGISTERED_TOOL_NAMES). Any top-level key starting with '_' is documentation, never an identity -- ignored by load_policy(). Identity strings are symbolic role names (e.g. from ZTMCP_AGENT_TOKENS), never credentials themselves -- safe to commit."
+  },
+  "claude-code": ["drive_list_files", "drive_read_file"]
+}

@@ -87,17 +87,158 @@ agent needs to be able to see what exists in order for a human to ever
 grant it anything. Every request is still logged regardless of method,
 for a complete trail.
 
-## Policy: deny-by-default, real v1 state is an empty allow-list
+## Policy: deny-by-default, now backed by a real loadable file (session 5)
 
-`policy.ALLOWED = {}` is not a placeholder for this session -- it *is*
-the real, correct v1 state. No policy language/allow-list file format
-has been designed yet (that's future work, once real forwarding to
-Drive/Slack exists and there's something real to write meaningful rules
-against -- "can read Drive files but not share them" needs the read/
-share distinction to actually be wired to real backends first). An
-empty allow-list means every identity is denied every tool right now,
-which is exactly non-negotiable #1's required behavior -- there is no
-"nothing configured, so allow" fallback path anywhere in this codebase.
+`policy.ALLOWED = {}` was the hardcoded, permanently-empty v1 state
+through session 4. As of session 5 it's populated once at startup by
+`policy.load_policy()`, reading real JSON from `ZTMCP_POLICY_PATH` --
+see `policy/allowlist.json` (committed) and `policy.py`'s own module
+docstring for the full reasoning inline. Empty is still the correct
+*default and fallback* state -- there remains no "nothing configured,
+so allow" path anywhere in this codebase, on load failure or otherwise.
+
+**Granularity, checked against what's actually registered, not
+assumed**: `(identity, tool_name) -> bool`, matching `tools.py`'s 5 real
+schemas. One real, meaningfully-different-risk parameter exists --
+`drive_share_file`'s `role` (reader/writer/owner) -- but neither of the
+project's own stated real policy examples ("read Drive files but not
+share them," "post to Slack but not read DM history") needs parameter-
+level constraints, so v1 stays tool-level only. `drive_share_file`'s
+`role` gap is flagged directly in `policy/allowlist.json` itself via a
+`"_notes"` key (not just here), so a future reader can't mistake a
+tool-level grant for a fully-scoped one without reading this doc.
+
+**File format: JSON, a closer real precedent than expected**. Checked
+this portfolio's existing config-format usage rather than picking one
+by default: YAML here is exclusively IaC (k8s manifests, Ansible, GH
+Actions); TOML is exclusively `pyproject.toml`. For hand-edited
+policy/identity config specifically, real precedent exists: MIG's
+`config/identity_map.json`, and two files literally named
+`*-policy.json` (`iam-auditor-ai/iam-auditor-policy.json`,
+`grc-access-ai/grc-platform-policy.json`). JSON matches established
+practice, not a default choice.
+
+**Whole-file-reject vs. per-entry validation -- decided explicitly,
+whole-file wins**. Considered both. Per-entry tolerance (drop the bad
+entry, keep the good ones) avoids an availability cliff from one typo,
+but produces a state that's dangerous specifically *because* it looks
+normal: a silently-dropped entry is indistinguishable, from the
+outside, from an intentional deny-by-default "no entry" state --
+someone could go a long time not noticing a grant silently failed to
+apply. Whole-file-reject is loud and unambiguous instead: the entire
+file is rejected, `ALLOWED` becomes `{}`, and a `logging.critical()`
+line names the exact problem. This is the same "fail closed, not open"
+lesson this project has followed since `pam-sim`'s
+`failurePolicy: Ignore -> Fail` correction (session 1) -- applied here
+to policy *loading*, not just policy *enforcement*. The cost (one typo
+denies everything until someone notices and fixes it) is small and
+acceptable at this gateway's real scale (a handful of identities,
+personal use); the benefit is that a broken policy file is always
+loud, never silently degraded. Confirmed live, not just in unit tests
+-- see below.
+
+**The fallback is operationally loud, not blended into startup
+chatter**: every failure path logs via `logging.critical()` with a
+fixed `"CRITICAL: policy load failed"` prefix, naming the specific
+problem (missing file, JSON parse error, wrong shape, or the exact
+unknown tool name/identity). Confirmed live in `journalctl` output
+(below) -- immediately greppable, unmistakable as a real incident.
+
+**Path discipline, confirmed live rather than assumed**: `ZTMCP_POLICY_PATH`
+follows the same absolute-path recommendation as `ZTMCP_AUDIT_LOG_PATH`/
+`ZTMCP_DRIVE_TOKEN_CACHE_PATH`. Given last session's exact lesson (don't
+assume SELinux behavior), checked live rather than reasoning from
+memory: started the systemd-managed process and ran `ps -Z` on it --
+`system_u:system_r:unconfined_service_t:s0`, **not** the `init_t`
+domain that blocked `EnvironmentFile=` reads in session 3.
+`EnvironmentFile=` is read by PID1 itself; a file read by the *child
+process* (this policy file) runs under a much less restrictive domain
+and hits no equivalent denial. Confirmed: the policy file needs **no
+`ReadWritePaths=` change** -- it's read-only to the process, and
+`ProtectSystem=strict` only restricts writes; reads outside the
+carve-outs are already permitted. `deploy/zero-trust-mcp.service` is
+unchanged this session.
+
+**Committed to git, unlike `.env`/secrets -- confirmed safe first**:
+`policy/allowlist.json` is version-controlled, matching MIG's own
+`identity_map.json` precedent (an access-control decision benefits
+from git history the same way any other decision does), not gitignored
+like a credential. Confirmed explicitly before treating it that way:
+`identity.py`'s `resolve_identity()` returns `AGENT_TOKENS.get(token)`
+-- the human-chosen label *value* from `ZTMCP_AGENT_TOKENS`'s map
+(e.g. `"claude-code"`), never the token itself or anything derived
+from it. Identity strings in the policy file are purely symbolic role
+names, the same class of string as MIG's `"admin-user"`/`"guest-eve"`
+-- a different class of thing from a secret, safe to commit.
+
+**Not audited via `AuditLogger`/`audit.jsonl`**: a policy load is a
+startup/lifecycle event, not a per-request tool-call-attempt -- that
+file's actual contract, per non-negotiable #3's own wording. Logged to
+stdout/stderr instead, captured by journald under systemd -- the
+already-established channel for this class of event (uvicorn's own
+startup lines already land there, confirmed in session 3).
+
+**Restart-required, not hot-reload -- confirmed, not just assumed**.
+Hot-reload would reintroduce session 3's "does deny-by-default hold
+across a state transition" question without a clean process boundary
+(a trigger mechanism -- SIGHUP? file-watching? -- a request straddling
+a reload, a reload failure corrupting in-memory state mid-update) --
+real complexity with no stated need driving it. `systemctl restart` is
+already live-proven (session 3) and takes seconds. Deferred, not built.
+
+**A real correction to session 3's restart-proof scope**: that proof
+rested explicitly on `policy.ALLOWED` being a *hardcoded* module-level
+dict with no external state -- "a fresh process re-imports the
+identical empty dict every time." That specific reasoning no longer
+covers the current code: deny-by-default now depends on `load_policy()`'s
+correctness, which is new code the old proof never exercised. The old
+proof remains true as a historical fact about the pre-session-5 code;
+it does not automatically extend to the loader. This session re-proved
+it from scratch against the real loader (below).
+
+**Proven live, both directions, each through a real restart**:
+1. Real policy file (`policy/allowlist.json`, granting `claude-code`
+   `drive_list_files`/`drive_read_file`) -- `systemctl start`, clean
+   load (no `CRITICAL` line), real client-SDK calls confirmed
+   `drive_list_files` now recognized as allowed by policy (forwarded --
+   see the bug noted below) while `drive_share_file`/`slack_post_message`
+   stayed correctly denied. `systemctl restart`, same three outcomes
+   confirmed identical -- grants persist correctly across a restart.
+2. Deliberately corrupted file (`{not valid json at all`) -- `systemctl
+   restart`, real `CRITICAL: policy load failed -- ... is not valid
+   JSON (Expecting property name enclosed in double quotes: line 1
+   column 2 (char 1)); falling back to deny-all` line in `journalctl`,
+   real client-SDK call confirmed even the previously-allowed
+   `drive_list_files` was now denied. **Restarted a second time with
+   the same corrupted file still in place** (the explicit addition to
+   this session's scope) -- the same `CRITICAL` line fired again, fresh,
+   and deny-all was reconfirmed via a real client call -- no stale-
+   cached-state bug on re-invocation.
+3. Restored the real, good file, `systemctl restart` once more --
+   clean load, no `CRITICAL` line, confirming recovery isn't stuck in a
+   bad state either.
+4. Clean teardown: `systemctl stop`/`systemctl disable`, confirmed
+   `inactive`/`disabled` afterward.
+
+**A real bug found live during this proof, not part of this session's
+scope, not fixed here**: the audit log for the real, policy-allowed
+`drive_list_files` call above reads `decision: "allowed", reason:
+"explicit allow-list entry matched, forwarded successfully"` -- but
+the actual result returned to the client was `is_error=True, text=
+'Error executing tool drive_list_files'` (a real backend failure, no
+Drive credentials configured). The `mcp` SDK's own tool-invocation
+wrapper appears to catch a handler's raised exception (session 2's
+`BackendForwardingError`) *before* it reaches `ZeroTrustMiddleware`'s
+`try/except` around `call_next()` -- `call_next()` returns normally
+(a `CallToolResult(is_error=True)`), so middleware never sees an
+exception to catch, and logs `"allowed"` unconditionally. Session 2's
+own `forwarding_error` unit tests never caught this because they used
+a fake `call_next` that directly raises, which doesn't match the real
+SDK's actual behavior. This means `forwarding_error` may never
+actually be reachable in the live system as currently wired -- a real
+audit-trail-accuracy gap (non-negotiable #3) worth a focused session of
+its own. Flagged to the user rather than silently fixed or ignored;
+not touched this session since it's outside policy-loading's scope.
 
 ## Tools registered, now forwarding to real backends
 

@@ -311,3 +311,84 @@ blocked on the same identity-population reconciliation gap ciem-engine
 already documented, not faked or worked around here.
 
 Full findings and design reasoning: `HANDOFF.md`, session 4.
+
+## Session 5 (2026-09-17) — Real loadable policy file, fail-closed, live-proven; a real audit-accuracy bug found and flagged
+
+Real investigation before writing any code:
+
+- Checked `tools.py`'s 5 registered schemas for the minimum real
+  granularity needed: `(identity, tool_name) -> bool`. One real,
+  meaningfully-different-risk parameter exists (`drive_share_file`'s
+  `role`), but no stated real policy example needs parameter-level
+  constraints -- stayed tool-level for v1, flagged the gap directly in
+  the policy file itself, not just in docs.
+- Checked this portfolio's real config-format precedent rather than
+  picking one by default: YAML is exclusively IaC here, TOML is
+  exclusively `pyproject.toml`; JSON has real, direct precedent for
+  hand-edited policy config (MIG's `identity_map.json`,
+  `iam-auditor-ai/iam-auditor-policy.json`,
+  `grc-access-ai/grc-platform-policy.json`).
+- Confirmed live, not assumed, that the policy file needs no
+  `ReadWritePaths=` change: `ps -Z` on the real running process showed
+  `unconfined_service_t`, not the `init_t` domain that blocked
+  `EnvironmentFile=` in session 3 -- a child-process file read hits no
+  equivalent SELinux denial.
+- Decided whole-file-reject over per-entry validation, explicitly:
+  per-entry tolerance would silently drop a bad entry into a state
+  indistinguishable from normal deny-by-default, which could mask a
+  real bug indefinitely. Whole-file-reject is loud and unambiguous --
+  same "fail closed" lesson as `pam-sim`'s `failurePolicy` correction,
+  applied to loading now, not just enforcement.
+- Confirmed policy-file identity strings are symbolic role names
+  (`identity.py`'s `resolve_identity()` returns the human-chosen label
+  *value*, never the token), before treating the file as safe to
+  commit like MIG's `identity_map.json`.
+
+Built: `policy.py` gained `load_policy(path, known_tool_names)` --
+whole-file fail-closed to `{}` on any problem (missing file, invalid
+JSON, wrong shape, unknown tool name), every failure logged via
+`logging.critical()` with a fixed `"CRITICAL: policy load failed"`
+prefix. `tools.py` gained `REGISTERED_TOOL_NAMES` for the unknown-tool
+check. `server.py` calls `load_policy()` once at `build_server()` time.
+`policy/allowlist.json` -- real, committed starter policy (`claude-code`
+-> `drive_list_files`/`drive_read_file`), with a `"_notes"` reserved
+key flagging the `drive_share_file.role` gap inline. `.env.example`
+gained `ZTMCP_POLICY_PATH` (absolute-path documented, same discipline
+as the other two paths). No hot-reload, no `AuditLogger` integration
+for policy loads (a startup/lifecycle event, not a per-request one --
+goes to journald instead, same channel as uvicorn's own startup lines).
+
+Tests: 12 new (`test_policy.py` -- valid file, reserved-key handling,
+missing file, malformed JSON, non-object top level, wrong entry shape,
+non-string element, unknown-tool-name whole-file-reject, valid-file-
+logs-nothing, the real committed file loading cleanly;
+`test_server.py` -- `build_server()` doesn't crash on a bad policy
+path and correctly ends up denying everything). `python -m pytest
+tests/ -q` -> **65 passed** (53 prior + 12 new).
+
+**Proven live, both directions, each through a real restart** (see
+`docs/ARCHITECTURE.md` for full detail): real good file -> allowed/
+denied outcomes correct, persisted across a restart; deliberately
+corrupted file -> real `CRITICAL` line in `journalctl`, real deny-all
+confirmed via client SDK, **restarted a second time with the same
+corruption still in place** (the explicit addition to this session's
+scope) -> `CRITICAL` fired again fresh, deny-all reconfirmed -- no
+stale-cache bug on re-invocation; restored the good file, clean
+recovery confirmed. Clean `systemctl stop`/`disable` teardown.
+
+**A real, unplanned bug found live during this proof, flagged not
+fixed**: the audit log for a real, policy-allowed `drive_list_files`
+call recorded `decision: "allowed", reason: "...forwarded
+successfully"` even though the actual result was a real backend
+failure (`is_error=True`, no Drive credentials configured). The `mcp`
+SDK's own tool-invocation wrapper appears to catch a handler's raised
+exception *before* `ZeroTrustMiddleware`'s `try/except` around
+`call_next()` ever sees it -- `call_next()` returns normally, so
+middleware logs `"allowed"` unconditionally. Session 2's
+`forwarding_error` unit tests never caught this because their fake
+`call_next` directly raises, unlike the real SDK. `forwarding_error`
+may not be reachable in the live system as currently wired -- a real
+audit-trail-accuracy gap worth its own focused session. Not touched
+here; outside this session's scope.
+
+Full findings and design reasoning: `HANDOFF.md`, session 5.

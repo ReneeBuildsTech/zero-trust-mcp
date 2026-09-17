@@ -15,14 +15,18 @@ import os
 
 from mcp.server.mcpserver import MCPServer
 
+from . import policy
 from .audit import AuditLogger
 from .middleware import ZeroTrustMiddleware
-from .tools import register_tools
+from .tools import REGISTERED_TOOL_NAMES, register_tools
 
 
 def build_server() -> MCPServer:
     audit_log_path = os.environ.get("ZTMCP_AUDIT_LOG_PATH", "logs/audit.jsonl")
     audit_logger = AuditLogger(audit_log_path)
+
+    policy_path = os.environ.get("ZTMCP_POLICY_PATH", "policy/allowlist.json")
+    policy.ALLOWED = policy.load_policy(policy_path, REGISTERED_TOOL_NAMES)
 
     server = MCPServer(
         name="zero-trust-mcp",

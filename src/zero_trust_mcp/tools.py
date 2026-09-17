@@ -24,6 +24,21 @@ from mcp.server.mcpserver import MCPServer
 
 from .backends import drive, slack
 
+REGISTERED_TOOL_NAMES: frozenset[str] = frozenset({
+    "drive_list_files",
+    "drive_read_file",
+    "drive_share_file",
+    "slack_post_message",
+    "slack_read_dm_history",
+})
+"""The real, currently-registered tool names -- used by policy.py's
+load_policy() to reject a policy file that grants a tool name that
+doesn't exist (a real typo-catching check, not just shape validation).
+Keep this in sync with the @server.tool-decorated functions below; a
+plain constant is simplest for 5 tools that don't change often, and
+mismatches would be caught immediately by test_policy.py's real
+load_policy() tests against these actual names."""
+
 
 def register_tools(server: MCPServer) -> None:
     @server.tool(description="List files in the agent's real Google Drive matching a query.")
