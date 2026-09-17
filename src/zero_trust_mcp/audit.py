@@ -26,8 +26,19 @@ class AuditEvent:
     method: str
     tool_name: str | None
     decision: str
-    """One of "allowed", "denied" -- never anything else. See
-    AuditLogger.record()'s own validation."""
+    """One of "allowed", "denied", "forwarding_error" -- never anything
+    else. See AuditLogger.record()'s own validation.
+
+    "denied" and "forwarding_error" are deliberately distinct values,
+    not one "denied" value with two different reason strings: a policy
+    denial (identity has no allow-list entry) and an operational
+    forwarding failure (an *allowed* call whose real Drive/Slack
+    backend call then failed -- timeout, HTTP error, expired
+    credential) are different event types for correlation purposes --
+    non-negotiable #4 eventually needs to tell "this identity is
+    over-privileged" apart from "the backend had a hiccup," and a
+    shared decision value with only reason-text prose to distinguish
+    them would make that unreliable to query."""
     reason: str
     request_id: str | None = None
 
@@ -48,8 +59,10 @@ class AuditLogger:
         reason: str,
         request_id: str | None = None,
     ) -> AuditEvent:
-        if decision not in ("allowed", "denied"):
-            raise ValueError(f"decision must be 'allowed' or 'denied', got {decision!r}")
+        if decision not in ("allowed", "denied", "forwarding_error"):
+            raise ValueError(
+                f"decision must be 'allowed', 'denied', or 'forwarding_error', got {decision!r}"
+            )
 
         event = AuditEvent(
             timestamp=datetime.now(timezone.utc).isoformat(),

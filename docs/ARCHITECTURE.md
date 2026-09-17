@@ -99,17 +99,74 @@ empty allow-list means every identity is denied every tool right now,
 which is exactly non-negotiable #1's required behavior -- there is no
 "nothing configured, so allow" fallback path anywhere in this codebase.
 
-## Tools registered (real schemas, honest stubs)
+## Tools registered, now forwarding to real backends
 
 `drive_list_files`, `drive_read_file`, `drive_share_file`,
 `slack_post_message`, `slack_read_dm_history` -- matching the project
 scope's own real policy examples (read vs. share on Drive, post vs. DM
-history read on Slack), not generic placeholders. Every handler raises
-`NotImplementedError` naming the real reason (no Drive/Slack backend
-forwarding is wired yet) rather than returning a fabricated result --
-consistent with "no fabricated MCP server responses" holding even for a
-hypothetical future bug that let a call through before real forwarding
-exists.
+history read on Slack), not generic placeholders. As of session 2,
+each handler is thin glue calling into `backends/drive.py` or
+`backends/slack.py`, which hold the real, differently-shaped
+outgoing-auth logic per backend.
+
+## Forwarding architecture (session 2)
+
+- **`backends/` package**: `drive.py` and `slack.py`, each exposing
+  plain async functions (`list_files`, `post_message`, etc.) that make
+  the real outgoing API call and raise `BackendForwardingError` (or the
+  more specific `DriveTokenRefreshError`) on any failure. Deliberately
+  a thin, non-shared-implementation pattern: Slack uses a static bot
+  token via `slack_sdk`'s `AsyncWebClient` (no refresh cycle needed);
+  Drive needs a real 3-legged OAuth refresh cycle (personal Gmail
+  account, no Workspace domain-wide-delegation path available), done
+  with direct `httpx2` calls against Drive's REST API and Google's
+  OAuth token endpoint rather than `google-api-python-client`, matching
+  this portfolio's general preference for direct API calls over a
+  heavy SDK layer. A thin shared interface (both modules expose the
+  same "async function per tool, raises on failure" shape) is as far
+  as the sharing goes -- the auth internals are genuinely different and
+  aren't forced into one implementation.
+- **Drive's token cache**: a local JSON file at
+  `ZTMCP_DRIVE_TOKEN_CACHE_PATH` (an *absolute* path, deliberately --
+  a relative path resolves against whatever directory the process
+  happens to be started from, which won't match once this runs under
+  systemd with its own `WorkingDirectory`), holding the long-lived
+  refresh token (from the one-time interactive consent flow,
+  `scripts/drive_oauth_setup.py`) plus the short-lived access token,
+  refreshed and rewritten in place as needed.
+- **Fresh credentials, not reused ones**: a fresh Slack app and a
+  fresh, dedicated GCP project, not Sentinel's production Slack bot or
+  an existing MIG/Sentinel GCP project. For Slack this is a documented
+  finding, not a guess -- Sentinel's real `manifest.yml` grants only
+  `chat:write`/`commands`, nothing covering `slack_read_dm_history`,
+  and reusing it would mean modifying an unrelated production app's
+  scopes for this project's sake. Same separate-identity-boundary
+  reasoning extends to Drive's GCP project.
+- **Enforcement + audit still centralized in `middleware.py`**: the
+  `tools/call`-allowed branch now wraps `call_next(ctx)` in a
+  try/except. A real backend failure is caught there -- the one place
+  that already awaits `call_next()` -- and logged as `decision=
+  "forwarding_error"`, a value kept **distinct from `"denied"`** in
+  `AuditEvent` (see `audit.py`): a policy denial and an operational
+  backend failure are different event types, which non-negotiable #4's
+  eventual correlation work needs to be able to tell apart. A Drive
+  token-*refresh* failure (as opposed to a single call failing after a
+  successful refresh) gets its own distinguishable reason prefix
+  (`drive_token_refresh_failed`), since it means the whole Drive
+  integration is down pending re-consent, not that one call happened
+  to error -- a different operational story worth being able to find
+  in the log without falling back to full-text search.
+- **No raw exception detail reaches the caller**: the audit log gets
+  the full detail (`repr()` of the real exception, backend error
+  text); the MCP response handed back to the calling agent is always
+  the same generic, non-leaky message
+  (`_GENERIC_FORWARDING_ERROR_MESSAGE` in `middleware.py`) regardless
+  of what actually failed.
+- **`identity.py` unchanged, no overlap**: it remains the *incoming*
+  half (agent -> gateway); `backends/` is the *outgoing* half (gateway
+  -> Drive/Slack). No shared state, no duplicated auth logic between
+  the two -- confirmed deliberately before writing any of this, per
+  the explicit flag raised at the start of this session.
 
 ## What's proven live, not assumed
 
@@ -135,9 +192,10 @@ it immediately.
 
 ## Deferred to a later session
 
-Real forwarding to Drive/Slack's actual backends for an *approved* call
-(needs the gateway's own OAuth credentials -- reuse `Sentinel`'s
-existing Slack bot, register a fresh app, or OAuth directly against the
-same real MCP endpoints Claude Code already uses); a real allow-list
-policy file format; correlation with `ciem-engine`/MIG findings
-(non-negotiable #4); systemd deployment.
+A real allow-list policy file format (still a plain Python dict);
+correlation with `ciem-engine`/MIG findings (non-negotiable #4); systemd
+deployment. Real forwarding itself (session 2) is built and unit-tested
+against fakes; the real Drive live proof specifically is deferred to
+session 3, pending the real interactive GCP project/OAuth-client
+registration and consent flow (`scripts/drive_oauth_setup.py`) that
+only Renee can complete.

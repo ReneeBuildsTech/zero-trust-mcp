@@ -12,6 +12,8 @@ license = { text = "MIT" }
 authors = [{ name = "ReneeBuildsTech" }]
 dependencies = [
     "mcp>=1.0",
+    "slack_sdk>=3.27",
+    "aiohttp>=3.9",
 ]
 
 [project.optional-dependencies]

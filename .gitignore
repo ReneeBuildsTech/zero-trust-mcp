@@ -1,6 +1,7 @@
 .env
 *.key
 *.pem
+secrets/
 venv/
 __pycache__/
 *.pyc
