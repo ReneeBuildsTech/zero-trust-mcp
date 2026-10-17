@@ -23,6 +23,16 @@
 # Install: sudo cp deploy/zero-trust-mcp.service /etc/systemd/system/
 #          sudo systemctl daemon-reload
 #
+# Before installing, replace the placeholders below with real values:
+#   <user>        the account this should run as (both User= and Group=)
+#   <install-dir> the absolute path to this repo's checkout, e.g.
+#                 /home/<user>/zero-trust-mcp
+# This is a system unit (WantedBy=multi-user.target, installed under
+# /etc/systemd/system/), so systemd's %h specifier can't be used for the
+# path fields -- for a system unit %h expands to root's home directory,
+# not the home of the account named in User=. %h only does what you'd
+# want in a per-user unit (~/.config/systemd/user/), which this isn't.
+#
 # EnvironmentFile lives at /etc/zero-trust-mcp.env (root:root, 600),
 # NOT a repo-root .env -- confirmed live, not assumed: systemd's
 # EnvironmentFile= is read by PID1 itself (SELinux domain init_t),
@@ -46,9 +56,9 @@ Wants=network-online.target
 Type=simple
 User=<user>
 Group=<user>
-WorkingDirectory=%h/zero-trust-mcp
+WorkingDirectory=<install-dir>
 EnvironmentFile=/etc/zero-trust-mcp.env
-ExecStart=%h/zero-trust-mcp/venv/bin/python3 -m zero_trust_mcp.server
+ExecStart=<install-dir>/venv/bin/python3 -m zero_trust_mcp.server
 Restart=on-failure
 RestartSec=10s
 StandardOutput=journal
@@ -57,7 +67,7 @@ SyslogIdentifier=zero-trust-mcp
 TimeoutStopSec=30
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=%h/zero-trust-mcp/logs %h/zero-trust-mcp/secrets
+ReadWritePaths=<install-dir>/logs <install-dir>/secrets
 
 [Install]
 WantedBy=multi-user.target
