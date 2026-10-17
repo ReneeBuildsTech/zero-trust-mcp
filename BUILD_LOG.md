@@ -152,7 +152,7 @@ Real investigation before writing any unit file:
   precedent is `/etc/systemd/system/okta-poller.service` -- a genuine
   always-on daemon, confirmed live (`Active: active (running)` for 2
   days). Modeled the new unit directly on it: `Type=simple`, system-
-  level, `User=`/`Group=user`, absolute venv `python3`,
+  level, `User=`/`Group=<user>`, absolute venv `python3`,
   `Restart=on-failure`/`RestartSec=10s` (not `always`), journald
   logging, `NoNewPrivileges=true` + `ProtectSystem=strict` +
   `ReadWritePaths=` built in from the start rather than added after
@@ -193,10 +193,10 @@ and to document the real secrets file's actual location.
 Permission denied`. Not a Unix-permission bug: `ausearch -m avc` showed
 a genuine SELinux AVC denial (`init_t` denied reading a `user_home_t`
 file). `EnvironmentFile=` is read by PID1 itself, before the process is
-forked as `User=user` -- a file under a user's home directory can't
+forked as `User=<user>` -- a file under a user's home directory can't
 be read by `init_t`'s policy no matter its Unix permissions. Fixed by
 moving the real secrets file to `/etc/zero-trust-mcp.env` (root:root,
-mode 600 -- tighter than the originally-planned `user:user`,
+mode 600 -- tighter than the originally-planned `<user>:<user>`,
 since PID1/root is the only reader), which gets `etc_t` automatically
 just by living under `/etc/` -- the same reason `/etc/sysconfig/*` is
 the standard RHEL pattern. No code changes needed; only the unit file
@@ -208,7 +208,7 @@ not an application-logic one).
 
 **Proven live, not assumed**:
 1. `sudo systemctl start zero-trust-mcp.service` -> `active (running)`,
-   process owned by `user` (not root), listening only on
+   process owned by `<user>` (not root), listening only on
    `127.0.0.1:8787` (`ss -tlnp` confirmed) -- non-negotiable network
    exposure requirement held under systemd, not just in code.
 2. `claude mcp add --transport http` + `claude mcp list`/`get` ->
@@ -555,7 +555,7 @@ stays on ciem-engine's side.
 (`pyproject.toml`'s `[project.optional-dependencies].dev`, matching
 ciem-engine's own git dependency spec) and installed it into this
 repo's venv as a fresh, non-editable build from the real repo (`pip
-install /home/user/identity-fixtures` -- a real wheel build, not an
+install /home/<user>/identity-fixtures` -- a real wheel build, not an
 editable/source-checkout shortcut). `tests/test_real_nhi_correlation.py`
 loads `identity_fixtures.load_identity_bridge()` for real and proves a
 real `ZeroTrustFinding`, produced by this repo's own

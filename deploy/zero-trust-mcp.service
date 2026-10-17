@@ -34,7 +34,7 @@
 # /etc/ gets etc_t automatically, which init_t can read -- the same
 # reason /etc/sysconfig/* is the standard RHEL convention for exactly
 # this. Since PID1/root does the reading, root:root 600 is correct;
-# the User=user child process never reads this file itself, it just
+# the User=<user> child process never reads this file itself, it just
 # inherits the already-parsed environment.
 
 [Unit]
@@ -44,11 +44,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=user
-Group=user
-WorkingDirectory=/home/user/zero-trust-mcp
+User=<user>
+Group=<user>
+WorkingDirectory=%h/zero-trust-mcp
 EnvironmentFile=/etc/zero-trust-mcp.env
-ExecStart=/home/user/zero-trust-mcp/venv/bin/python3 -m zero_trust_mcp.server
+ExecStart=%h/zero-trust-mcp/venv/bin/python3 -m zero_trust_mcp.server
 Restart=on-failure
 RestartSec=10s
 StandardOutput=journal
@@ -57,7 +57,7 @@ SyslogIdentifier=zero-trust-mcp
 TimeoutStopSec=30
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/home/user/zero-trust-mcp/logs /home/user/zero-trust-mcp/secrets
+ReadWritePaths=%h/zero-trust-mcp/logs %h/zero-trust-mcp/secrets
 
 [Install]
 WantedBy=multi-user.target

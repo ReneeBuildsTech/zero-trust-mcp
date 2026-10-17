@@ -12,11 +12,11 @@
 #
 # Install: sudo cp deploy/zero-trust-mcp.logrotate /etc/logrotate.d/zero-trust-mcp
 
-/home/user/zero-trust-mcp/logs/audit.jsonl {
+/home/<user>/zero-trust-mcp/logs/audit.jsonl {
     size 10M
     rotate 5
     compress
     missingok
     notifempty
-    create 600 user user
+    create 600 <user> <user>
 }

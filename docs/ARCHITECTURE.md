@@ -544,7 +544,7 @@ real precedent for an always-on Python daemon --
 `/etc/systemd/system/okta-poller.service` -- not MIG's oneshot+timer
 units, which are periodic jobs and structurally the wrong shape for
 "must stay up and listening." System-level (not user-level), `Type=
-simple`, `User=`/`Group=user`, the venv's absolute `python3`
+simple`, `User=`/`Group=<user>`, the venv's absolute `python3`
 invoked directly (systemd doesn't run through a login shell, so venv
 activation scripts don't apply), `Restart=on-failure`/`RestartSec=10s`
 (deliberately not `always` -- a clean, deliberate exit should stay
@@ -566,10 +566,10 @@ labeled `user_home_t` by default, which `init_t`'s targeted policy
 denies reading. Anything created directly under `/etc/` gets `etc_t`
 automatically, which `init_t` can read -- the same reason
 `/etc/sysconfig/*` is the standard RHEL convention for exactly this.
-Since PID1/root does the reading (not the `User=user` child, which
+Since PID1/root does the reading (not the `User=<user>` child, which
 never touches this file itself -- it just inherits the already-parsed
 environment), `root:root 600` is correct and tighter than the
-originally-planned `user:user 600`.
+originally-planned `<user>:<user> 600`.
 
 **Log rotation**: `deploy/zero-trust-mcp.logrotate` for
 `logs/audit.jsonl` (size-capped at 10M, 5 rotations, compressed). Safe
