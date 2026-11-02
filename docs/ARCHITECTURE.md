@@ -4,7 +4,7 @@ zero-trust-mcp is a real MCP server (not a reference implementation with
 built-in access control bolted in) that sits in front of real upstream
 MCP servers -- Google Drive and Slack in v1 -- and enforces per-agent-
 identity, deny-by-default policy on every tool call, with a full audit
-trail. See `HANDOFF.md` for full project background/scope; this
+trail. See `README.md` for the project scope and status; this
 document is the technical design, updated as real decisions get made.
 
 ## Real investigation this design is based on
@@ -759,7 +759,7 @@ unaffected by this update. It was never zero-trust-mcp's gap to close;
 `claude-code` never needed a `bridges[]`-style alias in the first
 place, since it was never part of either population to begin with.
 
-`python -m pytest -q` -> **80 passed** (77 prior + 3 new).
+`python -m pytest -q` -> **80 passed** (77 prior + 3 new; the 3 new tests need the private `identity-fixtures` package and are skipped without it).
 
 ## Deferred to a later session
 

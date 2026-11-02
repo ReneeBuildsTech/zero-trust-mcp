@@ -18,7 +18,7 @@ Real Google Drive/Slack OAuth live-proofs and live Athena/Glue provisioning for 
 2. Real-time enforcement at invocation time
 3. Full audit trail — every tool-call attempt, approved and denied
 4. Compounds with `ciem-engine`/`multicloud-identity-governance` findings — exporter-only by design; real, non-mocked proof that this repo's real output resolves against identity-fixtures' real `nhi_registry` for its one real agent identity, `claude-code`
-5. Exercised against a real agent (Claude Code itself): its `initialize` and `tools/list` traffic reached a live gateway and was audited under the resolved identity, and the `tools/call` deny paths were proven live through the `mcp` client SDK. A `tools/call` triggered from Claude Code's own tool-invocation UI is not yet proven (see `docs/ARCHITECTURE.md`, "What's proven live, not assumed")
+5. Exercised against a real agent (Claude Code itself): its `initialize` and `tools/list` traffic reached a live gateway and was recorded in the audit log under the resolved identity, and the `tools/call` deny paths were proven live through the `mcp` client SDK. A `tools/call` triggered from Claude Code's own tool-invocation UI is not yet proven (see `docs/ARCHITECTURE.md`, "What's proven live, not assumed")
 
 ## Known limitations
 
