@@ -20,7 +20,11 @@ repo performs that join itself.
 
 from datetime import datetime, timezone
 
-from identity_fixtures import load_identity_bridge
+import pytest
+
+pytest.importorskip("identity_fixtures")
+
+from identity_fixtures import load_identity_bridge  # noqa: E402
 
 from zero_trust_mcp.findings import ZeroTrustFinding, detect_repeated_denials, to_shared_lake_record
 

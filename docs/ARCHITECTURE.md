@@ -25,7 +25,8 @@ document is the technical design, updated as real decisions get made.
   own, separate local MCP server entry, not by intercepting the existing
   connector's session. Forwarding an *approved* call through to the real
   Drive/Slack backend needs the gateway's own OAuth credentials --
-  deliberately deferred past this session (see HANDOFF.md).
+  deliberately deferred past this session (see "Deferred to a later session"
+  below).
 
 ## Transport: Streamable HTTP, not stdio
 
@@ -645,7 +646,7 @@ interop mechanism between these repos is a shared JSONL row shape
 feeding sibling Glue tables (confirmed by reading ciem-engine's
 `correlation/mig_correlation.py` docstring and MIG's
 `scripts/s3_ingest.py::export_to_shared_lake()` directly) -- never a
-shared Python import; `iam-auditor-ai` (P4) got its own sibling table
+shared Python import; `iam-auditor-ai` got its own sibling table
 rather than importing ciem-engine's `Finding` for exactly this reason.
 `ZeroTrustFinding` is therefore a small, local dataclass (not an
 import of `ciem_engine.findings.Finding`), and `to_shared_lake_record()`
@@ -762,7 +763,7 @@ place, since it was never part of either population to begin with.
 
 ## Deferred to a later session
 
-A real allow-list policy file format (still a plain Python dict). Real
+Real
 forwarding itself (session 2) is built and unit-tested against fakes;
 the real Drive/Slack live proofs specifically are still deferred,
 pending the real interactive Slack app creation and GCP project/

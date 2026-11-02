@@ -8,7 +8,7 @@ Not a reference server with built-in access control: a real gateway that works w
 
 ## Status
 
-v1 built and tested (80 passing tests, `python -m pytest -q`). See `docs/ARCHITECTURE.md` for the full technical design and investigation trail, and `BUILD_LOG.md` for session-by-session build history.
+v1 built and tested (80 tests, `python -m pytest -q`): 77 run without `identity-fixtures`, and the 3 in `tests/test_real_nhi_correlation.py` run only when it is installed. `identity-fixtures` is a private repository and is not installable from a public clone; without it that module is skipped. See `docs/ARCHITECTURE.md` for the full technical design and investigation trail, and `BUILD_LOG.md` for session-by-session build history.
 
 Real Google Drive/Slack OAuth live-proofs and live Athena/Glue provisioning for the shared-lake export are still deferred (see `docs/ARCHITECTURE.md`'s "Deferred to a later session"). The systemd deployment is built and has been live-proven multiple times, but is stopped between sessions rather than left running continuously.
 
@@ -18,7 +18,11 @@ Real Google Drive/Slack OAuth live-proofs and live Athena/Glue provisioning for 
 2. Real-time enforcement at invocation time
 3. Full audit trail — every tool-call attempt, approved and denied
 4. Compounds with `ciem-engine`/`multicloud-identity-governance` findings — exporter-only by design; real, non-mocked proof that this repo's real output resolves against identity-fixtures' real `nhi_registry` for its one real agent identity, `claude-code`
-5. Proven against a real agent (Claude Code itself)
+5. Exercised against a real agent (Claude Code itself): its `initialize` and `tools/list` traffic reached a live gateway and was audited under the resolved identity, and the `tools/call` deny paths were proven live through the `mcp` client SDK. A `tools/call` triggered from Claude Code's own tool-invocation UI is not yet proven (see `docs/ARCHITECTURE.md`, "What's proven live, not assumed")
+
+## Known limitations
+
+- The `role` parameter of `drive_share_file` (reader/writer/owner) is not enforced by policy: granting the tool allows sharing at any role, not just reader (see the note in `policy/allowlist.json`).
 
 ## License
 

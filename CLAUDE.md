@@ -21,7 +21,7 @@ technical design and investigation trail.
   2026-09-17. Separately, `multicloud-identity-governance`'s ADR-008 was
   referenced by name across that codebase (`shared_lake_export.tf`,
   `s3_ingest.py`, `config.py`, `BUILD_LOG.md`) starting 2026-08-22 but
-  was never actually written until commit `c834bc7` reconstructed it
+  was never actually written until a commit in `multicloud-identity-governance` reconstructed it
   retroactively three days later, from git history and Terraform rather
   than from memory of the decision at the time it was made. A code
   change with an out-of-sync `README.md` or `docs/ARCHITECTURE.md` is
