@@ -582,3 +582,37 @@ across 6 sessions) replaced with the real current status.
 `test_real_nhi_correlation.py` + 1 existing `test_findings.py` test
 updated in place for the new `correlation_basis` field, zero
 regressions). `python -m pytest -q`.
+
+## Session 8 (2026-11-02) — Documentation brought current ahead of publication; test collection no longer fails without the private fixtures dependency
+
+**Changed**: documentation corrections and one test-collection fix.
+Nothing under `src/` changed.
+
+**Docs brought current**: `README.md` now says plainly that
+`identity-fixtures` is a private repository that cannot be installed
+from a public clone, that 77 of the 80 tests run without it, and that
+the 3 in `tests/test_real_nhi_correlation.py` need it. It gained a
+"Known limitations" section noting that the `drive_share_file` role
+is not policy-enforced (the note lives in `policy/allowlist.json`).
+Non-negotiable #5 now says exactly what is proven (`initialize` and
+`tools/list` traffic recorded in the audit log under the resolved
+identity, and the `tools/call` deny paths proven live through the
+`mcp` client SDK) and what is not (a `tools/call` triggered from
+Claude Code's own tool-invocation UI). `docs/ARCHITECTURE.md`: the
+stale "(P4)" shorthand is gone; the deferred item for a real allow-list
+policy file format was removed because session 5 already built
+`policy/allowlist.json`; the pointers to `HANDOFF.md` (which is not
+part of the repo) now point at `README.md` and the "Deferred to a
+later session" section; the "80 passed" line now notes that its 3 new
+tests need `identity-fixtures`. `CLAUDE.md`: a commit hash from another
+repo was replaced with a description of that commit.
+
+**Test collection**: without `identity-fixtures`,
+`tests/test_real_nhi_correlation.py` failed at import and stopped the
+whole run. It now calls `pytest.importorskip("identity_fixtures")`
+first, so a clean checkout skips that module.
+
+**Real test results**: `python -m pytest -q` without
+`identity-fixtures`: 77 passed, 1 skipped (the module above). The 3
+tests in it were not re-run this session; the last run with the
+package installed gave 80 passed.
