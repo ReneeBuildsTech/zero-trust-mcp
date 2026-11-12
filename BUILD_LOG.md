@@ -599,7 +599,7 @@ Non-negotiable #5 now says exactly what is proven (`initialize` and
 identity, and the `tools/call` deny paths proven live through the
 `mcp` client SDK) and what is not (a `tools/call` triggered from
 Claude Code's own tool-invocation UI). `docs/ARCHITECTURE.md`: the
-stale "(P4)" shorthand is gone; the deferred item for a real allow-list
+stale project-number shorthand is gone; the deferred item for a real allow-list
 policy file format was removed because session 5 already built
 `policy/allowlist.json`; the pointers to `HANDOFF.md` (which is not
 part of the repo) now point at `README.md` and the "Deferred to a
