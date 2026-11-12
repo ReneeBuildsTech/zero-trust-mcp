@@ -24,6 +24,18 @@ Real Google Drive/Slack OAuth live-proofs and live Athena/Glue provisioning for 
 
 - The `role` parameter of `drive_share_file` (reader/writer/owner) is not enforced by policy: granting the tool allows sharing at any role, not just reader (see the note in `policy/allowlist.json`).
 
+## Private dependency
+
+`identity-fixtures` is a shared synthetic dataset repository that is private for now: it has not yet been through its pre-release audit and is planned for a separate release. The `dev` extra in `pyproject.toml` pins it by commit, so installing that extra and running the 3 tests in `tests/test_real_nhi_correlation.py` need read access to it. Without it those tests are skipped and the other 77 run as usual.
+
+## Test
+
+```
+python -m pytest -q
+```
+
+Last full run (2026-11-12): 80 passed, with `identity-fixtures` installed.
+
 ## License
 
 MIT

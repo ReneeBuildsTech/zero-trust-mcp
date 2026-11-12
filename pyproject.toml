@@ -20,7 +20,7 @@ dependencies = [
 dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
-    "identity-fixtures @ git+https://github.com/ReneeBuildsTech/identity-fixtures.git",
+    "identity-fixtures @ git+https://github.com/ReneeBuildsTech/identity-fixtures.git@bfaecf5c360c7055b8597c48c683c487e5932003",
 ]
 
 [project.urls]
