@@ -660,6 +660,7 @@ produces the identical top-level row shape ciem-engine's does:
 | `identity` | **the literal join key**: the bearer-token-resolved agent identity string from `identity.py`'s `resolve_identity()` -- e.g. `"claude-code"`. Any future correlation work joins on this value against MIG's `identity` / ciem-engine's `identity_id` columns. Confirmed zero real overlap today (above) -- this is a statement of the join key's shape and meaning, not a claim that it currently matches anything. |
 | `detail` | producer-specific, same established precedent as MIG-vs-ciem-engine already having different `detail` shapes: `{tool_name, denial_count, confidence, rationale, verified_safe}` |
 | `remediated` | always `0` -- no remediation mechanism exists here, kept as a real column so a future cross-table `UNION` query doesn't need a schema-shape special case, same reasoning ciem-engine used for its own `remediated` |
+| `correlation_basis` | always `"declared_alias"`, on every row -- this producer's only real join path into the shared lake is identity-fixtures' `nhi_registry`, so there is no other case to be conditional about (ciem-engine's own `to_shared_lake_record()` takes it as an optional keyword and omits the key when not given) |
 
 `confidence` inside `detail` is always `None`, never fabricated -- a
 denial count is a real, computed number, not a probabilistic
